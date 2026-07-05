@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM hashicorp/vault-enterprise:1.21.0-ent
+FROM hashicorp/vault:1.21
 
 # Copy the config and license files
 COPY local-config/hcl/vault-*.hcl     /vault/config/hcl/
@@ -9,9 +9,9 @@ COPY local-config/certs/vault.pem /vault/config/certs/vault.pem
 COPY local-config/certs/vault.key /vault/config/certs/vault.key
 COPY local-config/certs/ca.pem    /vault/config/certs/ca.pem
 
-RUN mkdir /vault/data/
-RUN mkdir /vault/plugins/
-RUN mkdir /vault/plugins/tmp
+RUN mkdir -p \
+    /vault/data \
+    /vault/plugins/tmp
 
 # Make sure Vault owns the Vault-related files
 RUN chown -R vault:vault /vault

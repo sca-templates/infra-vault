@@ -1,8 +1,6 @@
 name: prod
 services:
   vault-base:
-    volumes:
-      - vault-config:/vault/config
     env_file: ./vault.env
     networks:
       - vault_cluster

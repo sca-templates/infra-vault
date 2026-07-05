@@ -114,6 +114,23 @@ vaultcmd write pki_int/roles/kafka \
 ok "Kafka PKI role created"
 
 # -----------------------------------------------------------------------------
+# 3b. Redis role
+# -----------------------------------------------------------------------------
+info "Creating Redis PKI role..."
+
+vaultcmd write pki_int/roles/redis \
+  allowed_domains="${VAULT_DOMAIN},${VAULT_PROJECT}" \
+  allow_subdomains=true \
+  allow_localhost=true \
+  allow_ip_sans=true \
+  key_type=rsa \
+  key_bits=2048 \
+  max_ttl=8760h \
+  ttl=720h
+
+ok "Redis PKI role created"
+
+# -----------------------------------------------------------------------------
 # 4. Issue first cert
 # -----------------------------------------------------------------------------
 info "Issuing Kafka certificate..."

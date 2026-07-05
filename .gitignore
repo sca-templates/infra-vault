@@ -505,6 +505,12 @@ secrets/
 .env.*
 !.env.example
 
+# Vault
+vault-deploy/local-config/certs/*.key
+vault-deploy/local-config/certs/*.csr
+vault-deploy/local-config/certs/*.srl
+vault-deploy/local-config/certs/*.pem
+
 # Terraform — never commit real values
 terraform.tfvars
 *.tfvars

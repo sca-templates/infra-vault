@@ -1,0 +1,43 @@
+name: prod
+services:
+  vault-base:
+    volumes:
+      - vault-template:/vault/config
+    env_file: 
+      - path: ./vault.env
+        required: true
+    networks:
+      - vault_cluster
+    build:
+      context: .
+      dockerfile: vault.Dockerfile
+
+  vault-1:
+    extends:
+      service: vault-base
+    container_name: prod-vault-1
+    hostname: prod-vault-1
+    environment:
+      VAULT_ADDR: https://prod-vault-1:8200
+      NODE_IDX:   "1"
+
+  vault-2:
+    extends:
+      service: vault-base
+    container_name: prod-vault-2
+    hostname: prod-vault-2
+    environment:
+      VAULT_ADDR: https://prod-vault-2:8200
+      NODE_IDX:   "2"
+
+  vault-3:
+    extends:
+      service: vault-base
+    container_name: prod-vault-3
+    hostname: prod-vault-3
+    environment:
+      VAULT_ADDR: https://prod-vault-3:8200
+      NODE_IDX:   "3"
+
+include:
+  - path: ../shared-deploy/cluster-env.yml

@@ -1,6 +1,5 @@
 ui = true
 disable_mlock = true
-license_path = "/vault/config/vault-license.hclic"
 
 # --- Configure the non-loopback interface ---
 api_addr     = "https://prod-vault-1:8200"

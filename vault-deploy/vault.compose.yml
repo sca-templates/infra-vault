@@ -2,7 +2,7 @@ name: prod
 services:
   vault-base:
     volumes:
-      - vault-template:/vault/config
+      - vault-config:/vault/config
     env_file: 
       - path: ./vault.env
         required: true

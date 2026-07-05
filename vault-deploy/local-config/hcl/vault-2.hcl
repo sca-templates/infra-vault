@@ -1,6 +1,5 @@
 ui = true
 disable_mlock = true
-license_path = "/vault/config/vault-license.hclic"
 
 # --- Configure the non-loopback interface ---
 api_addr     = "https://prod-vault-2:8200"
@@ -28,17 +27,16 @@ storage "raft" {
 
   # Rejoin/listener configuration for cluster node N+1
   retry_join {
-    leader_api_addr          = "https://prod-vault-2:8200"
-    leader_client_cert_file  = "/vault/config/certs/vault.pem"
-    leader_client_key_file   = "/vault/config/certs/vault.key"
-    leader_ca_cert_file      = "/vault/config/certs/ca.pem"
+    leader_api_addr         = "https://prod-vault-1:8200"
+    leader_client_cert_file = "/vault/config/certs/vault.pem"
+    leader_client_key_file  = "/vault/config/certs/vault.key"
+    leader_ca_cert_file     = "/vault/config/certs/ca.pem"
   }
 
-  # Rejoin/listener configuration for cluster node N+2
   retry_join {
-    leader_api_addr          = "https://prod-vault-3:8200"
-    leader_client_cert_file  = "/vault/config/certs/vault.pem"
-    leader_client_key_file   = "/vault/config/certs/vault.key"
-    leader_ca_cert_file      = "/vault/config/certs/ca.pem"
+    leader_api_addr         = "https://prod-vault-3:8200"
+    leader_client_cert_file = "/vault/config/certs/vault.pem"
+    leader_client_key_file  = "/vault/config/certs/vault.key"
+    leader_ca_cert_file     = "/vault/config/certs/ca.pem"
   }
 }

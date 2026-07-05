@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM hashicorp/vault-enterprise:<version_tag>
+FROM hashicorp/vault-enterprise:1.21.0-ent
 
 # Copy the config and license files
 COPY local-config/hcl/vault-*.hcl     /vault/config/hcl/

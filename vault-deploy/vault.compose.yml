@@ -3,9 +3,7 @@ services:
   vault-base:
     volumes:
       - vault-config:/vault/config
-    env_file: 
-      - path: ./vault.env
-        required: true
+    env_file: ./vault.env
     networks:
       - vault_cluster
     build:

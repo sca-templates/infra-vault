@@ -3,7 +3,6 @@ FROM hashicorp/vault-enterprise:1.21.0-ent
 
 # Copy the config and license files
 COPY local-config/hcl/vault-*.hcl     /vault/config/hcl/
-COPY local-config/vault-license.hclic /vault/config/vault-license.hclic
 
 # Copy the cert files
 COPY local-config/certs/vault.pem /vault/config/certs/vault.pem
@@ -18,9 +17,9 @@ RUN mkdir /vault/plugins/tmp
 RUN chown -R vault:vault /vault
 
 # Set ownership and mode for certificate files
-RUN chown root:vault /vault/config/certs/vault-key.pem
-RUN chmod 0644       /vault/config/certs/vault-cert.pem
-RUN chmod 0644       /vault/config/certs/vault-ca.pem
-RUN chmod 0640       /vault/config/certs/vault-key.pem
+RUN chown root:vault /vault/config/certs/vault.key
+RUN chmod 0644       /vault/config/certs/vault.pem
+RUN chmod 0644       /vault/config/certs/ca.pem
+RUN chmod 0640       /vault/config/certs/vault.key
 
 CMD vault server -config=${VAULT_CONFIG}/hcl/vault-${NODE_IDX}.hcl

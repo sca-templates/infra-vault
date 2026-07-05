@@ -13,7 +13,7 @@ plugin_tmpdir    = "/vault/plugins/tmp"
 # --- Listener configuration ---
 listener "tcp" {
   address         = "[::]:8200"
-  tls_disable        = "false"
+  tls_disable        = false
   tls_cert_file      = "/vault/config/certs/vault.pem"
   tls_key_file       = "/vault/config/certs/vault.key"
   tls_client_ca_file = "/vault/config/certs/ca.pem"

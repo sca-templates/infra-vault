@@ -1,488 +1,237 @@
-# vault-template
+# Vault Cluster — 3-Nodo Raft + AppRole
 
-Production-grade HashiCorp Vault setup for secrets management across all services in the stack. Designed to run on AWS EC2 via Docker, with full local development support.
+Cluster autónomo de HashiCorp Vault con 3 nodos Raft, TLS auto-firmado,
+autenticación AppRole para servicios, y single-command `make dev`.
 
-Although this repository is service-agnostic, it is purpose-built to integrate with the following infrastructure repositories:
+## Quick Start
 
-- **Terraform**: [Santiago1010/terraform-template](https://github.com/Santiago1010/terraform-template) — provisions the EC2 instance, security groups, IAM roles, and SSM parameters that Vault depends on.
-- **Ansible**: [Santiago1010/ansible-template](https://github.com/Santiago1010/ansible-template) — installs Docker, deploys the Vault container, and runs initialization on EC2.
-
----
-
-## Services consuming Vault
-
-Any service that needs secrets must authenticate via AppRole and read from its designated KV path. Below is the current list of integrated services:
-
-| Service | AppRole | KV Path |
-|---|---|---|
-| Kafka | `events` | `secret/<project>/<env>/events/kafka` |
-| RabbitMQ | `events` | `secret/<project>/<env>/events/rabbitmq` |
-| MySQL / PostgreSQL | `database` | `secret/<project>/<env>/database/<engine>` |
-| Redis | `cache` | `secret/<project>/<env>/cache/redis` |
-| Kong | `gateway` | `secret/<project>/<env>/gateway/kong` |
-| Consul | `discovery` | `secret/<project>/<env>/discovery/consul` |
-| Microservices | `services` | `secret/<project>/<env>/services/<name>` |
-| API | `api` | `secret/<project>/<env>/services/api` |
-
-> Add your service here once it is integrated.
-
----
+```bash
+cp .env.example .env
+# Opcional: cifrar unseal keys con GPG
+#   GPG_RECIPIENT=tu@email.com make dev
+make dev
+make validate
+```
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────┐
-│              Vault (Docker)             │
-│                                         │
-│  ┌─────────┐  ┌──────────┐  ┌───────┐  │
-│  │  KV v2  │  │   PKI    │  │  DB   │  │
-│  │ secrets │  │   certs  │  │ creds │  │
-│  └─────────┘  └──────────┘  └───────┘  │
-│                                         │
-│  ┌──────────────────────────────────┐   │
-│  │  AppRole per service (least      │   │
-│  │  privilege — read only)          │   │
-│  └──────────────────────────────────┘   │
-│                                         │
-│  Storage: Raft (integrated)             │
-│  Audit:   /vault/logs/audit.log         │
-└─────────────────────────────────────────┘
+┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
+│  prod-vault-1    │   │  prod-vault-2    │   │  prod-vault-3    │
+│  :8200 → :8201   │   │  :8200 → :8202   │   │  :8200 → :8203   │
+│  Raft leader     │──▶│  Raft voter      │──▶│  Raft voter      │
+└────────┬─────────┘   └────────┬─────────┘   └────────┬─────────┘
+         │                      │                      │
+         └────────────────── mTLS ─────────────────────┘
+                            │
+                    ┌───────┴────────┐
+                    │  AppRole Auth  │
+                    │  ┌──────────┐  │
+                    │  │ Services │  │
+                    │  │ Redis    │  │
+                    │  │ Kafka    │  │
+                    │  │ API      │  │
+                    │  │ Postgres │  │
+                    │  └──────────┘  │
+                    └────────────────┘
 ```
 
----
+- **3 nodos Raft**: almacenamiento integrado, autodiscovery vía `retry_join`
+- **TLS**: CA auto-firmada, mTLS entre nodos, HTTPS para clientes
+- **AppRole**: autenticación service-to-service con `role_id` + `secret_id`
+- **KV v2**: secretos organizados por `secret/<servicio>/<env>`
+- **Shamir seal**: 5 keys, threshold 3 (dev); awskms (prod)
 
-## Prerequisites
+## Makefile Reference
 
-### Local development
+| Target | Description | Requires |
+|---|---|---|
+| `make dev` | All-in-one: certs → up → init → unseal → approles | — |
+| `make certs` | Generate CA + TLS server certificate | openssl |
+| `make up` | Build Docker images + start 3 containers | Docker |
+| `make down` | Stop cluster | — |
+| `make init` | Initialize Vault (keys + root token) | Cluster up |
+| `make unseal` | Apply unseal keys to all 3 nodes | Initialized |
+| `make validate` | Health check per node + Raft peers | Unsealed |
+| `make approles` | Enable AppRole + create base roles/policies | Unsealed, token |
+| `make add-service` | Register a new service in Vault via AppRole | approles done |
+| `make write-secrets` | Populate secrets for a service in KV | approles done |
+| `make snapshot` | Take Raft snapshot to `data/snapshots/` | Unsealed |
+| `make logs` | Tail logs from all 3 containers | Up |
+| `make shell` | Open shell in prod-vault-1 | Up |
+| `make clean` | Stop cluster + remove `data/` and `logs/` | — |
 
-- Docker + Docker Compose
-- Python 3.11+
-- An existing Docker network: `kafka-network`
+### Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `GPG_RECIPIENT` | *(empty)* | GPG key ID/email to encrypt unseal keys |
+| `UNSEAL_THRESHOLD` | `3` | Keys needed to unseal (of `UNSEAL_TOTAL`) |
+| `UNSEAL_TOTAL` | `5` | Total unseal keys generated |
+| `VAULT_ENV` | `dev` | Environment namespace for secrets |
+| `FORCE` | `0` | Overwrite certs/roles without confirmation |
+| `CREATE_POLICY` | `0` | Create service-specific policy in `add-service` |
+| `VAULT_TOKEN_TTL` | `1h` | Token TTL for AppRole roles |
+| `VAULT_TOKEN_MAX_TTL` | `24h` | Max token TTL for AppRole roles |
+
+## Managing Services
+
+### Register a new service
 
 ```bash
-docker network create kafka-network
+# Solo con policies existentes
+make add-service NAME=redis POLICIES=kv-reader
+
+# Con política propia (crea policy + acceso a secret/data/<name>/*)
+make add-service NAME=redis POLICIES=kv-reader CREATE_POLICY=1
+
+# Sobrescribir si ya existe
+make add-service NAME=redis POLICIES=kv-reader FORCE=1
 ```
 
-- OpenSSL (for password generation in `setup-database.sh`)
+Esto crea:
+- `data/secrets/approle-<name>-roleid.txt`
+- `data/secrets/approle-<name>-secretid.txt`
+
+### Store secrets for a service
 
 ```bash
-# Debian/Ubuntu
-sudo apt install openssl
+# Clave=valor directo
+make write-secrets NAME=redis SECRETS="password=abc123 port=6379"
+
+# Desde archivo .env
+make write-secrets NAME=postgresql SECRETS="--file /tmp/postgres.env"
+
+# Entorno específico
+VAULT_ENV=prod make write-secrets NAME=api SECRETS="key=val"
 ```
 
-### AWS (staging / production)
+Se escriben en `secret/<name>/<VAULT_ENV>`.
 
-Provisioned via [terraform-template](https://github.com/Santiago1010/terraform-template):
+### How a service authenticates at startup
 
-- EC2 instance (`t3.small`, Ubuntu 22.04)
-- EBS volume (20 GB, gp3, encrypted) mounted at `/vault/data`
-- Security group allowing ports `8200` and `8201` within the VPC
-- IAM instance profile with `AmazonSSMManagedInstanceCore`
-- SSM Parameter Store for Vault private IP
+El servicio necesita dos credenciales:
 
----
+- **`ROLE_ID`** — público, puede ir en `.env` o config
+- **`SECRET_ID`** — secreto, entregar vía Docker secret, SSM Parameter Store, o archivo montado
 
-## Directory structure
+En el startup del servicio:
+
+```bash
+# 1. Login → recibe token temporal
+VAULT_TOKEN=$(curl -sk \
+  -X POST \
+  -d "{\"role_id\":\"$ROLE_ID\",\"secret_id\":\"$SECRET_ID\"}" \
+  "$VAULT_ADDR/v1/auth/approle/login" | jq -r '.auth.client_token')
+
+# 2. Leer secretos
+PASSWORD=$(curl -sk \
+  -H "X-Vault-Token: $VAULT_TOKEN" \
+  "$VAULT_ADDR/v1/secret/data/redis/$ENV" | jq -r '.data.data.password')
+```
+
+El token expira (default 1h). El servicio debe renovarlo antes del expiry.
+
+### Base roles (created by `make dev`)
+
+| Role | Policies | Use |
+|---|---|---|
+| `api-template` | `kv-reader`, `pki-client` | API — lee secretos + solicita certs TLS |
+| `admin` | `kv-writer`, `pki-client`, `transit-encrypt` | Admin — escribe secretos, encripta, solicita certs |
+
+### Base policies
+
+| Policy | Capabilities |
+|---|---|
+| `kv-reader` | `read, list` en `secret/data/*` y `secret/metadata/*` |
+| `kv-writer` | `create, read, update, delete, list` en `secret/data/*` |
+| `pki-client` | `create, read, update` en `pki/issue/*`; `read` en `pki/cert/*` |
+| `transit-encrypt` | `create, update` en `transit/encrypt/*` y `transit/decrypt/*` |
+
+### Secret ID rotation
+
+```bash
+# Generar nuevo secret_id (el anterior sigue válido)
+vault write -f auth/approle/role/<name>/secret-id
+
+# O forzar rotación completa:
+make add-service NAME=<name> POLICIES=<policies> FORCE=1
+```
+
+## Security
+
+### Sealing
+
+- Vault arranca **sealed**: todos los datos cifrados en reposo
+- **Shamir seal** (dev): 5 unseal keys, threshold 3
+- **awskms seal** (prod): usa AWS KMS, sin keys manuales
+- Unseal keys + root token se guardan en `data/secrets/`
+- Si `GPG_RECIPIENT` está definida, se cifran con GPG automáticamente
+
+### AppRole
+
+- `role_id` identifica el rol (público)
+- `secret_id` es la contraseña (secreto)
+- Token TTL: 1h default, max 24h
+- Revocación inmediata: `vault delete auth/approle/role/<name>`
+
+### TLS
+
+- CA auto-firmada genera certificados para Vault
+- mTLS entre nodos Raft
+- `VAULT_SKIP_VERIFY=true` en desarrollo
+- En producción, reemplazar con CA propia o ACM PCA
+
+## File Structure
 
 ```
-vault-template/
-├── config/
-│   └── vault.hcl               # Vault server config (Raft storage, TCP listener)
-├── policies/
-│   ├── api.hcl                 # Policy for api-template
-│   ├── cache.hcl               # Policy for Redis
-│   ├── database.hcl            # Policy for MySQL / PostgreSQL
-│   ├── discovery.hcl           # Policy for Consul
-│   ├── events.hcl              # Policy for Kafka + RabbitMQ
-│   ├── gateway.hcl             # Policy for Kong
-│   ├── operator.hcl            # Policy for admin scripts and CI/CD
-│   └── services.hcl            # Policy for microservices
+├── .env.example                 # Documentación de variables
+├── Makefile                     # Orquestador
 ├── scripts/
-│   ├── common.sh               # Shared helpers — sourced by all scripts
-│   ├── entrypoint-unseal.sh    # Auto-unseal on container start
-│   ├── init.sh                 # Initialize Vault, unseal, enable audit log
-│   ├── setup-api.sh            # Policy + AppRole for api-template
-│   ├── setup-auth.sh           # Apply all policies + create AppRoles
-│   ├── setup-database.sh       # Database engine — dynamic credentials
-│   ├── setup-engines.sh        # Enable KV v2, AppRole, Database, PKI
-│   ├── setup-hardening.sh      # TTLs, file permissions
-│   ├── setup-pki.sh            # Root CA, Intermediate CA, Kafka role + cert
-│   ├── setup-secrets.sh        # Write initial secrets (auto-generated passwords)
-│   ├── unseal.sh               # Manual unseal after restart
-│   ├── validate-approles.sh    # Validate AppRole auth flow per service
-│   └── validate.sh             # Validate Vault status, engines, audit log
-├── .github/
-│   └── workflows/
-│       ├── deploy.yml          # Full deploy: Terraform → Ansible → Vault setup
-│       ├── validate.yml        # PR validation: lint + config checks
-│       └── rotate.yml          # Weekly secret rotation
-├── docker-compose.yml
-├── .env.example
-└── .env.local                  # gitignored — local environment config
+│   ├── generate-certs.sh        # CA + TLS certs via openssl
+│   ├── init-unseal.sh           # Init + unseal secuencial
+│   ├── validate.sh              # Health check + Raft peers
+│   ├── setup-approles.sh        # AppRole base setup
+│   ├── add-service.sh           # Registrar nuevo servicio
+│   ├── write-secrets.sh         # Poblar secretos en KV
+│   └── snapshot.sh              # Raft snapshot
+├── vault-deploy/
+│   ├── vault.Dockerfile         # Vault 1.21 + config + certs
+│   ├── vault.compose.yml        # 3-node compose con volúmenes
+│   ├── vault.env                # Env vars del contenedor
+│   ├── hcl/
+│   │   ├── vault-1.hcl          # Config nodo 1 (Raft, TLS)
+│   │   ├── vault-2.hcl
+│   │   └── vault-3.hcl
+│   └── local-config/certs/      # Certs generados (gitignored)
+├── data/
+│   ├── secrets/                 # Credenciales runtime (gitignored)
+│   └── snapshots/               # Raft snapshots (gitignored)
+├── config/vault.local.hcl/      # Overrides locales (root-owned)
+└── .github/workflows/           # CI/CD: deploy, validate, rotate, snapshot
 ```
 
----
+## Production (EC2)
 
-## Environment configuration
+Diferencias clave respecto a local dev:
 
-All scripts read configuration from environment variables. Locally, these come from `.env.local`. In CI/CD, they are injected by GitHub Actions.
+1. **Seal**: `VAULT_SEAL_TYPE=awskms` + `KMS_KEY_ID`
+2. **TLS**: reemplazar certs auto-firmados con CA propia o ACM PCA
+3. **Addresses**: `api_addr` y `cluster_addr` apuntan a IPs privadas EC2 o ALB
+4. **Sin Docker**: Vault binario corre directo en EC2
+5. **HA**: mismo Raft, `retry_join` con IPs privadas EC2
+6. **Secrets delivery**: AppRole `role_id`/`secret_id` vía SSM Parameter Store o Vault Agent
 
-Copy the example file and fill in your values:
+Los scripts funcionan en EC2 sin Docker — si `vault` CLI no está instalado,
+hacen fallback a `docker exec` (solo en local).
 
-```bash
-cp .env.example .env.local
-```
+## Troubleshooting
 
-`.env.example`:
-
-```bash
-VAULT_PROJECT=kafka-template    # Project identifier — matches Terraform prefix
-VAULT_ENV=local                 # Environment: local | dev | staging | prod
-VAULT_CONTAINER=vault-template  # Docker container name
-VAULT_ADDR=http://127.0.0.1:8200
-VAULT_DOMAIN=localhost          # Domain for PKI cert SANs
-AWS_REGION=us-east-1
-
-VAULT_DB_ENGINE=mysql           # mysql | postgresql
-VAULT_DB_HOST=mysql             # Docker service name or private IP
-VAULT_DB_PORT=3306
-VAULT_DB_ROOT_USER=root
-```
-
-For staging/production, `VAULT_DB_ENGINE=postgresql` and the host/port point to the PostgreSQL EC2 instance.
-
----
-
-## Local setup — step by step
-
-### 1. Start Vault
-
-```bash
-docker compose up -d
-```
-
-Vault starts sealed. The `vault-unseal` service automatically unseals it on every restart.
-
-### 2. Initialize (first time only)
-
-```bash
-./scripts/init.sh
-```
-
-This generates 5 unseal keys (threshold: 3), saves them to `secrets/unseal-keys.json`, saves the root token to `secrets/root-token.txt`, and enables the audit log. **Back up `secrets/` immediately — losing the unseal keys means losing access to Vault.**
-
-### 3. Enable secrets engines and auth methods
-
-```bash
-./scripts/setup-engines.sh
-```
-
-Enables: KV v2 at `secret/`, AppRole auth, Database engine, PKI engine.
-
-### 4. Apply policies and create AppRoles
-
-```bash
-./scripts/setup-auth.sh
-```
-
-Creates one AppRole per service with least-privilege policies. Credentials saved to `secrets/approles.json`.
-
-### 5. Write initial secrets
-
-```bash
-./scripts/setup-secrets.sh
-```
-
-Auto-generates all passwords and writes them to KV v2. **Never hardcode passwords** — always use this script or rotate via `rotate.yml`.
-
-### 6. Configure PKI
-
-```bash
-./scripts/setup-pki.sh
-```
-
-Generates Root CA → Intermediate CA → Kafka PKI role → issues first TLS certificate. Certs saved to `secrets/pki/`.
-
-### 7. Configure database engine
-
-```bash
-./scripts/setup-database.sh
-```
-
-Creates a Vault management user in MySQL or PostgreSQL, configures dynamic credential roles (`debezium` with 4h TTL, `app` with 1h TTL). The database engine auto-creates and revokes temporary users — services never hold permanent credentials.
-
-### 8. Harden
-
-```bash
-./scripts/setup-hardening.sh
-```
-
-Sets system-wide token TTLs, tunes secrets engine leases, enforces file permissions on `secrets/`.
-
-### 9. Create operator token and revoke root
-
-```bash
-# Apply operator policy
-docker cp policies/operator.hcl vault-template:/tmp/operator.hcl
-docker exec -e VAULT_ADDR=http://127.0.0.1:8200 \
-  -e VAULT_TOKEN=$(cat secrets/root-token.txt) \
-  vault-template vault policy write operator /tmp/operator.hcl
-
-# Create operator token (used by scripts instead of root)
-OPERATOR_TOKEN=$(docker exec \
-  -e VAULT_ADDR=http://127.0.0.1:8200 \
-  -e VAULT_TOKEN=$(cat secrets/root-token.txt) \
-  vault-template vault token create \
-  -policy=operator -ttl=720h -renewable=true -orphan=true -format=json \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['auth']['client_token'])")
-
-echo "${OPERATOR_TOKEN}" > secrets/operator-token.txt
-chmod 600 secrets/operator-token.txt
-
-# Revoke root token
-ROOT_TOKEN=$(cat secrets/root-token.txt)
-docker exec -e VAULT_ADDR=http://127.0.0.1:8200 \
-  -e VAULT_TOKEN="${ROOT_TOKEN}" \
-  vault-template vault token revoke "${ROOT_TOKEN}"
-
-rm secrets/root-token.txt
-```
-
-After this step, `common.sh` uses `secrets/operator-token.txt` for all operations. The root token no longer exists.
-
-### 10. Validate
-
-```bash
-./scripts/validate.sh && ./scripts/validate-approles.sh
-```
-
-Expected output: `Passed: 10 | Failed: 0` and `Passed: 20 | Failed: 0`.
-
----
-
-## Secret rotation
-
-### Manual
-
-```bash
-./scripts/setup-secrets.sh          # Rotates all KV secrets
-ENV=staging ./scripts/setup-secrets.sh  # Specific environment
-```
-
-### Automatic (CI/CD)
-
-The `rotate.yml` workflow runs every Sunday at 2am UTC and rotates all KV secrets via SSM on the Vault EC2 instance. Dynamic credentials (database engine) rotate automatically via TTL — no manual intervention needed.
-
-### Secret types and rotation schedule
-
-| Type | Rotation | How |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| KV v2 static secrets | Weekly (scheduled) or on demand | `setup-secrets.sh` |
-| Database dynamic creds | Automatic — every 1–4h | Vault database engine TTL |
-| PKI certificates | Automatic — before expiry | Vault Agent (when integrated) |
-| AppRole `secret_id` | On demand | Re-run `setup-auth.sh` |
-| Operator token | Every 30 days (manual) | `vault token renew` or recreate |
-
----
-
-## Recovering the root token
-
-If you need to perform operations that require the root token (e.g. recreating the operator token), generate a new one using the unseal keys:
-
-```bash
-# Step 1 — start generation, note OTP and Nonce
-docker exec -e VAULT_ADDR=http://127.0.0.1:8200 \
-  vault-template vault operator generate-root -init -format=json \
-  | python3 -c "import sys,json; d=json.load(sys.stdin); print('OTP:', d['otp']); print('Nonce:', d['nonce'])"
-
-# Step 2 — apply 3 unseal keys
-KEYS=$(python3 -c "
-import json
-with open('secrets/unseal-keys.json') as f:
-  data = json.load(f)
-for key in data['unseal_keys_b64'][:3]:
-  print(key)
-")
-
-while IFS= read -r key; do
-  docker exec -e VAULT_ADDR=http://127.0.0.1:8200 \
-    vault-template vault operator generate-root \
-    -nonce="<NONCE>" -format=json "${key}"
-done <<< "${KEYS}"
-
-# Step 3 — decode encoded_root_token with OTP
-docker exec -e VAULT_ADDR=http://127.0.0.1:8200 \
-  vault-template vault operator generate-root \
-  -decode="<ENCODED_TOKEN>" -otp="<OTP>" -format=json \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])"
-```
-
-**Revoke the root token again as soon as you finish.**
-
----
-
-## IAM permissions
-
-### Recommended: use terraform-template
-
-The [terraform-template](https://github.com/Santiago1010/terraform-template) repository provisions a dedicated IAM user `github-actions-vault` with the exact permissions required. Run `terraform apply` in `environments/dev` and use the outputs:
-
-```bash
-terraform output github_actions_vault_access_key_id
-terraform output -raw github_actions_vault_secret_access_key
-```
-
-### Manual setup
-
-If you are not using terraform-template, create an IAM user with the following policy:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "TerraformState",
-      "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"],
-      "Resource": ["arn:aws:s3:::tf-state-sca-2026-9xk2", "arn:aws:s3:::tf-state-sca-2026-9xk2/*"]
-    },
-    {
-      "Sid": "TerraformLocks",
-      "Effect": "Allow",
-      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
-      "Resource": "arn:aws:dynamodb:us-east-1:*:table/terraform-locks"
-    },
-    {
-      "Sid": "EC2",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:Describe*", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:AuthorizeSecurityGroupEgress", "ec2:DeleteSecurityGroup", "ec2:RunInstances",
-        "ec2:TerminateInstances", "ec2:CreateVolume", "ec2:DeleteVolume",
-        "ec2:AttachVolume", "ec2:DetachVolume", "ec2:CreateTags"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "SSM",
-      "Effect": "Allow",
-      "Action": [
-        "ssm:SendCommand", "ssm:GetCommandInvocation", "ssm:DescribeInstanceInformation",
-        "ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter", "ssm:DescribeParameters"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "IAMPassRole",
-      "Effect": "Allow",
-      "Action": ["iam:PassRole", "iam:GetRole", "iam:GetInstanceProfile"],
-      "Resource": "*"
-    }
-  ]
-}
-```
-
----
-
-## GitHub Actions secrets and variables
-
-### Secrets — Settings → Secrets and variables → Actions → Secrets
-
-| Secret | Description | How to obtain |
-|---|---|---|
-| `AWS_ACCESS_KEY_ID` | IAM user access key | `terraform output github_actions_vault_access_key_id` |
-| `AWS_SECRET_ACCESS_KEY` | IAM user secret key | `terraform output -raw github_actions_vault_secret_access_key` |
-| `VAULT_DB_PASSWORD` | PostgreSQL password for Vault | `python3 -c "import secrets, string; print(''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)))"` |
-| `GH_PAT` | GitHub Personal Access Token | GitHub → Settings → Developer settings → Tokens (classic) → scope: `repo` |
-
-### Variables — Settings → Secrets and variables → Actions → Variables
-
-| Variable | Value | Notes |
-|---|---|---|
-| `TF_PROJECT` | `sca` | Must match the `project` variable in terraform-template |
-| `POSTGRESQL_PRIVATE_IP` | Private IP of PostgreSQL EC2 | `terraform output postgresql_infra_private_ip` — add after first `terraform apply` |
-
----
-
-## CI/CD workflows
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `deploy.yml` | Push to `main` or manual | Terraform → Ansible → Vault setup → Validate |
-| `validate.yml` | Pull request to `main` | Shellcheck, policy lint, docker-compose config, `.env.example` key check |
-| `rotate.yml` | Weekly (Sunday 2am UTC) or manual | Rotates KV secrets and operator token via SSM |
-
-### Running deploy manually with options
-
-Go to **Actions → Deploy Vault → Run workflow**:
-
-- `environment`: `dev` / `staging` / `prod`
-- `skip_terraform`: skip if EC2 already exists
-- `skip_ansible`: skip if Vault is already installed
-
----
-
-## Secrets path structure
-
-```
-secret/
-└── <project>/
-    └── <env>/
-        ├── events/
-        │   ├── kafka          sasl_username, sasl_password, keystore_password, truststore_password
-        │   └── rabbitmq       username, password, erlang_cookie
-        ├── database/
-        │   ├── mysql          root_password, debezium_username, debezium_password, app_username, app_password
-        │   └── postgresql     root_password, app_username, app_password
-        ├── cache/
-        │   └── redis          password
-        ├── gateway/
-        │   └── kong           pg_password, admin_token
-        ├── discovery/
-        │   └── consul         gossip_key, master_token
-        └── services/
-            ├── audit-log      app_secret
-            ├── ia             app_secret
-            ├── notifications  app_secret
-            └── api            app_secret, jwt_secret
-```
-
----
-
-## Adding a new service
-
-1. Create `policies/<service>.hcl` with least-privilege paths.
-2. Add the service to the `SERVICES` array in `scripts/setup-auth.sh`.
-3. Add initial secrets in `scripts/setup-secrets.sh`.
-4. Add the service path to `SERVICE_PATHS` in `scripts/validate-approles.sh`.
-5. Run:
-
-```bash
-./scripts/setup-auth.sh
-./scripts/setup-secrets.sh
-./scripts/validate-approles.sh
-```
-
-6. Update this README — add the service to the consumers table above.
-
----
-
-## Security notes
-
-- **Root token**: revoked after initial setup. Regenerate only when necessary using unseal keys, then revoke again immediately.
-- **Operator token**: used by scripts and CI/CD. TTL: 720h, renewable. Stored in `secrets/operator-token.txt` (gitignored).
-- **AppRole tokens**: TTL 1h, max 4h. Services must renew before expiry.
-- **Database credentials**: dynamically generated per request, auto-revoked after TTL. Services never hold permanent DB credentials.
-- **`secrets/` directory**: gitignored. Never commit keys, tokens, or certificates.
-- **TLS**: disabled locally (plaintext). Enable in production by configuring `tls_cert_file` and `tls_key_file` in `config/vault.hcl`.
-- **Auto-unseal**: uses Shamir keys locally. Configure AWS KMS auto-unseal for production by uncommenting the `seal "awskms"` block in `config/vault.hcl`.
-
----
-
-## Pending
-
-- [ ] AWS KMS auto-unseal for production
-- [ ] GitHub Actions OIDC authentication (replace static access keys)
-- [ ] Vault Agent per service (secret injection without SDK)
-- [ ] Consul integration for service discovery
-- [ ] Connect remaining services: Kafka, Redis, Kong, RabbitMQ, microservices
+| `curl: (35) SSL connect error` | Certs no generados | `make certs` |
+| Vault init tarda ~10s | Raft formando cluster | Normal, esperar |
+| `AppRole login failed` | Vault sealed | `make unseal` |
+| `Role already exists` | Servicio ya registrado | `FORCE=1 make add-service` |
+| `permission denied` en `.env` | Permisos incorrectos | `chmod 600 .env` |
+| Script usa `docker exec` sin Docker | `vault` CLI no instalado | `apt install vault` o ignorar |

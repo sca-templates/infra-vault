@@ -28,13 +28,13 @@ for addr in "${NODE_ADDRS[@]}"; do
 
   initialized=$(echo "$health" | python3 -c "
 import sys, json
-try: print(json.load(sys.stdin).get('initialized','unknown'))
+try: print(str(json.load(sys.stdin).get('initialized','unknown')).lower())
 except: print('parse-error')
 " 2>/dev/null || echo "parse-error")
 
   sealed=$(echo "$health" | python3 -c "
 import sys, json
-try: print(json.load(sys.stdin).get('sealed','unknown'))
+try: print(str(json.load(sys.stdin).get('sealed','unknown')).lower())
 except: print('parse-error')
 " 2>/dev/null || echo "parse-error")
 

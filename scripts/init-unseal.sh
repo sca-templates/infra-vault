@@ -84,7 +84,7 @@ print(d.get('root_token', ''))
   echo "$init_output" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
-print('\n'.join(d['keys_b64']))
+print('\n'.join(d['keys_base64']))
 " 2>/dev/null > "$keys_file"
 
   echo "$root_token" > "$token_file"
@@ -118,6 +118,7 @@ unseal_node() {
     curl -sSk --request PUT \
       --data "{\"key\":\"$key\"}" \
       "$addr/v1/sys/unseal" > /dev/null
+    sleep 0.5
   done < "$keys_file"
 }
 
@@ -135,13 +136,19 @@ for addr in "${NODE_ADDRS[@]}"; do
   if is_sealed "$addr"; then
     unseal_node "$addr"
     if is_sealed "$addr"; then
-      echo "  WARNING: $addr still sealed after unseal attempt."
+      echo "  $addr still sealed — waiting and retrying..."
+      sleep 5
+      unseal_node "$addr"
+    fi
+    if is_sealed "$addr"; then
+      echo "  WARNING: $addr still sealed after retry."
     else
       echo "  $addr unsealed."
     fi
   else
     echo "  $addr already unsealed."
   fi
+  sleep 2
 done
 
 echo ""

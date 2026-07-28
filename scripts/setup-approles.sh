@@ -18,6 +18,18 @@ if [ -z "${VAULT_TOKEN:-}" ]; then
   exit 1
 fi
 
+export VAULT_SKIP_VERIFY=true
+
+# Use docker exec if vault CLI not on host
+VAULT_CLI="vault"
+if ! command -v vault &>/dev/null; then
+  VAULT_CLI="docker exec -i -e VAULT_ADDR=https://prod-vault-1:8200 -e VAULT_TOKEN -e VAULT_SKIP_VERIFY prod-vault-1 vault"
+fi
+
+vault() {
+  $VAULT_CLI "$@"
+}
+
 echo "=== Enabling AppRole auth method ==="
 if vault auth list 2>/dev/null | grep -q 'approle/'; then
   echo "AppRole already enabled."
@@ -27,13 +39,7 @@ fi
 
 echo ""
 echo "=== Creating policies ==="
-create_policy() {
-  local name="$1"
-  local policy_content="$2"
-  echo "$policy_content" | vault policy write "$name" -
-}
-
-create_policy "kv-reader" << 'POLICY'
+vault policy write kv-reader - << 'POLICY'
 path "secret/data/*" {
   capabilities = ["read", "list"]
 }
@@ -42,7 +48,7 @@ path "secret/metadata/*" {
 }
 POLICY
 
-create_policy "kv-writer" << 'POLICY'
+vault policy write kv-writer - << 'POLICY'
 path "secret/data/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
@@ -51,7 +57,7 @@ path "secret/metadata/*" {
 }
 POLICY
 
-create_policy "pki-client" << 'POLICY'
+vault policy write pki-client - << 'POLICY'
 path "pki/issue/*" {
   capabilities = ["create", "read", "update"]
 }
@@ -60,7 +66,7 @@ path "pki/cert/*" {
 }
 POLICY
 
-create_policy "transit-encrypt" << 'POLICY'
+vault policy write transit-encrypt - << 'POLICY'
 path "transit/encrypt/*" {
   capabilities = ["create", "update"]
 }

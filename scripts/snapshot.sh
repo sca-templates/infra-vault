@@ -1,51 +1,37 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Vault Raft Snapshot — save to S3
-# Usage: ./scripts/snapshot.sh
-#        ENV=staging ./scripts/snapshot.sh
-# =============================================================================
-
 set -euo pipefail
 
-source "$(dirname "$0")/common.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-TIMESTAMP=$(date -u +"%Y%m%dT%H%M%SZ")
-SNAPSHOT_FILE="/tmp/vault-snapshot-${TIMESTAMP}.snap"
-S3_BUCKET="tf-state-sca-2026-9xk2"
-S3_PREFIX="vault-snapshots/${VAULT_PROJECT}/${VAULT_ENV}"
-S3_KEY="${S3_PREFIX}/vault-snapshot-${TIMESTAMP}.snap"
+SNAPSHOT_DIR="$PROJECT_DIR/data/snapshots"
+TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+SNAPSHOT_FILE="$SNAPSHOT_DIR/raft-snapshot-${TIMESTAMP}.snap"
+CONTAINER=${VAULT_CONTAINER:-prod-vault-1}
+VAULT_ADDR=${VAULT_ADDR:-https://prod-vault-1:8200}
+VAULT_SKIP_VERIFY=true
 
-info "Taking Raft snapshot..."
-vaultcmd operator raft snapshot save "${SNAPSHOT_FILE}"
-ok "Snapshot saved to ${SNAPSHOT_FILE}"
+if [ -f "$PROJECT_DIR/data/secrets/root-token.txt" ]; then
+  VAULT_TOKEN=$(cat "$PROJECT_DIR/data/secrets/root-token.txt")
+fi
 
-info "Uploading to s3://${S3_BUCKET}/${S3_KEY}..."
-aws s3 cp "${SNAPSHOT_FILE}" "s3://${S3_BUCKET}/${S3_KEY}" \
-  --region "${AWS_REGION}" \
-  --sse aws:kms
-ok "Snapshot uploaded."
+mkdir -p "$SNAPSHOT_DIR"
 
-info "Cleaning up local file..."
-rm -f "${SNAPSHOT_FILE}"
-ok "Local file removed."
+echo "Taking Raft snapshot from $CONTAINER ..."
+if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER}$"; then
+  docker exec "$CONTAINER" \
+    vault operator raft snapshot save \
+    -tls-skip-verify \
+    "/vault/data/raft-snapshot-${TIMESTAMP}.snap" > /dev/null
 
-info "Pruning snapshots older than 30 days..."
-aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/" \
-  --region "${AWS_REGION}" \
-  | awk '{print $4}' \
-  | while read -r key; do
-      DATE=$(echo "${key}" | grep -oP '\d{8}')
-      CUTOFF=$(date -u -d "30 days ago" +"%Y%m%d")
-      if [ "${DATE}" \< "${CUTOFF}" ]; then
-        aws s3 rm "s3://${S3_BUCKET}/${S3_PREFIX}/${key}" \
-          --region "${AWS_REGION}"
-        ok "Deleted old snapshot: ${key}"
-      fi
-    done
+  docker cp "$CONTAINER:/vault/data/raft-snapshot-${TIMESTAMP}.snap" "$SNAPSHOT_FILE" > /dev/null
+  docker exec "$CONTAINER" rm -f "/vault/data/raft-snapshot-${TIMESTAMP}.snap"
+else
+  VAULT_ADDR="$VAULT_ADDR" VAULT_SKIP_VERIFY=true VAULT_TOKEN="$VAULT_TOKEN" \
+    vault operator raft snapshot save "$SNAPSHOT_FILE"
+fi
 
-echo ""
-echo "========================================"
-echo " Snapshot complete."
-echo " Project: ${VAULT_PROJECT} | Env: ${VAULT_ENV}"
-echo " S3: s3://${S3_BUCKET}/${S3_KEY}"
-echo "========================================"
+SIZE=$(stat -c%s "$SNAPSHOT_FILE" 2>/dev/null || stat -f%z "$SNAPSHOT_FILE" 2>/dev/null || echo "?")
+echo "Snapshot saved: $SNAPSHOT_FILE (${SIZE} bytes)"
+
+find "$SNAPSHOT_DIR" -name '*.snap' -mtime +30 -delete 2>/dev/null && echo "Cleaned snapshots older than 30 days."

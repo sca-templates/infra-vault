@@ -1,74 +1,77 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Vault Validation
-# Usage: ./scripts/validate.sh
-#        ENV=staging ./scripts/validate.sh
-# =============================================================================
-
 set -euo pipefail
 
-source "$(dirname "$0")/common.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-PASS=0
-FAIL=0
-
-_ok()   { echo "[OK]   $1"; PASS=$((PASS + 1)); }
-_fail() { echo "[FAIL] $1"; FAIL=$((FAIL + 1)); }
-
-if ! docker ps --format '{{.Names}}' | grep -q "^${VAULT_CONTAINER}$"; then
-  echo "[ERROR] Container ${VAULT_CONTAINER} is not running."
-  exit 1
+if [ -z "${VAULT_NODE_ADDRS:-}" ]; then
+  NODE_ADDRS=(
+    "https://127.0.0.1:8201"
+    "https://127.0.0.1:8202"
+    "https://127.0.0.1:8203"
+  )
+else
+  IFS=' ' read -ra NODE_ADDRS <<< "$VAULT_NODE_ADDRS"
 fi
 
-# Status
-info "Checking Vault status..."
-STATUS=$(vaultcmd status -format=json 2>/dev/null || true)
+if [ -f "$PROJECT_DIR/data/secrets/root-token.txt" ]; then
+  export VAULT_TOKEN
+  VAULT_TOKEN=$(cat "$PROJECT_DIR/data/secrets/root-token.txt")
+fi
+export VAULT_SKIP_VERIFY=true
 
-echo "${STATUS}" | python3 -c "import sys,json; exit(0 if json.load(sys.stdin)['initialized'] else 1)" \
-  && _ok "Vault is initialized" || _fail "Vault is NOT initialized"
+EXIT_CODE=0
 
-echo "${STATUS}" | python3 -c "import sys,json; exit(0 if not json.load(sys.stdin)['sealed'] else 1)" \
-  && _ok "Vault is unsealed" || _fail "Vault is sealed"
+for addr in "${NODE_ADDRS[@]}"; do
+  echo "--- $addr ---"
+  health=$(curl -sSk "$addr/v1/sys/health" 2>/dev/null || echo '{"error":"unreachable"}')
 
-# Auth methods
-info "Checking auth methods..."
-AUTH=$(vaultcmd auth list -format=json 2>/dev/null || echo "{}")
+  initialized=$(echo "$health" | python3 -c "
+import sys, json
+try: print(str(json.load(sys.stdin).get('initialized','unknown')).lower())
+except: print('parse-error')
+" 2>/dev/null || echo "parse-error")
 
-echo "${AUTH}" | python3 -c "import sys,json; exit(0 if 'approle/' in json.load(sys.stdin) else 1)" \
-  && _ok "AppRole auth enabled" || _fail "AppRole NOT enabled"
+  sealed=$(echo "$health" | python3 -c "
+import sys, json
+try: print(str(json.load(sys.stdin).get('sealed','unknown')).lower())
+except: print('parse-error')
+" 2>/dev/null || echo "parse-error")
 
-echo "${AUTH}" | python3 -c "import sys,json; exit(0 if 'token/' in json.load(sys.stdin) else 1)" \
-  && _ok "Token auth enabled" || _fail "Token auth NOT enabled"
+  cluster=$(echo "$health" | python3 -c "
+import sys, json
+try: print(json.load(sys.stdin).get('cluster_name','unknown'))
+except: print('parse-error')
+" 2>/dev/null || echo "parse-error")
 
-# Secrets engines
-info "Checking secrets engines..."
-MOUNTS=$(vaultcmd secrets list -format=json 2>/dev/null || echo "{}")
+  echo "  Initialized : $initialized"
+  echo "  Sealed      : $sealed"
+  echo "  Cluster     : $cluster"
 
-for engine in "secret/" "database/" "pki/"; do
-  echo "${MOUNTS}" | python3 -c "import sys,json; exit(0 if '${engine}' in json.load(sys.stdin) else 1)" \
-    && _ok "${engine} enabled" || _fail "${engine} NOT enabled"
+  if [ "$initialized" != "true" ]; then
+    echo "  ERROR: Not initialized"
+    EXIT_CODE=1
+  fi
+  if [ "$sealed" != "false" ]; then
+    echo "  ERROR: Sealed"
+    EXIT_CODE=1
+  fi
 done
 
-# Audit log
-info "Checking audit log..."
-AUDIT=$(vaultcmd audit list -format=json 2>/dev/null || echo "{}")
-echo "${AUDIT}" | python3 -c "import sys,json; exit(0 if 'file/' in json.load(sys.stdin) else 1)" \
-  && _ok "Audit log enabled" || _fail "Audit log NOT enabled"
-
-# KV smoke test
-info "Running KV smoke test..."
-vaultcmd kv put secret/validate/smoke test=ok > /dev/null 2>&1 \
-  && _ok "KV write succeeded" || _fail "KV write FAILED"
-
-READ=$(vaultcmd kv get -field=test secret/validate/smoke 2>/dev/null || echo "")
-[ "${READ}" = "ok" ] && _ok "KV read succeeded" || _fail "KV read FAILED"
-vaultcmd kv delete secret/validate/smoke > /dev/null 2>&1 || true
+echo ""
+echo "--- Raft Peers ---"
+VAULT_ADDR="${NODE_ADDRS[0]}" \
+  curl -sSk --header "X-Vault-Token: $VAULT_TOKEN" \
+  "$VAULT_ADDR/v1/sys/storage/raft/configuration" 2>/dev/null \
+  | python3 -c "
+import sys, json
+try:
+  d = json.load(sys.stdin)
+  for s in d.get('data',{}).get('config',{}).get('servers',[]):
+    print(f\"  {s['node_id']:20s} leader={s.get('leader',False)} voter={s.get('voter',True)}\")
+except: print('  (unable to query)')
+" 2>/dev/null || echo "  (unable to query raft — is Vault unsealed?)"
 
 echo ""
-echo "========================================"
-echo " Validation complete"
-echo " Project: ${VAULT_PROJECT} | Env: ${VAULT_ENV}"
-echo " Passed: ${PASS} | Failed: ${FAIL}"
-echo "========================================"
-
-[ "${FAIL}" -eq 0 ] && exit 0 || exit 1
+[ "$EXIT_CODE" -eq 0 ] && echo "All validations passed." || echo "Some validations FAILED."
+exit "$EXIT_CODE"

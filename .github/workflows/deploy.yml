@@ -1,3 +1,9 @@
+# =============================================================================
+# Vault Deploy Pipeline
+# Triggers: push to main, manual dispatch
+# Flow: Terraform → Ansible → Vault scripts → Validate
+# =============================================================================
+
 name: Deploy Vault
 
 on:
@@ -29,9 +35,9 @@ env:
   VAULT_ENV: ${{ github.event.inputs.environment || 'dev' }}
 
 jobs:
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   # 1. Terraform — provision EC2
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   terraform:
     name: Terraform
     runs-on: ubuntu-latest
@@ -87,9 +93,9 @@ jobs:
     outputs:
       vault_ip: ${{ steps.vault_ip.outputs.vault_ip }}
 
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   # 2. Ansible — install and configure Vault
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   ansible:
     name: Ansible
     runs-on: ubuntu-latest
@@ -141,9 +147,9 @@ jobs:
           ANSIBLE_HOST_KEY_CHECKING: "False"
           AWS_DEFAULT_REGION: ${{ env.AWS_REGION }}
 
-  # -------------------------------------------------------------------------
-  # 3. Vault Setup — engines, auth, approles
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # 3. Vault scripts — engines, auth, secrets, pki, database
+  # ---------------------------------------------------------------------------
   vault_setup:
     name: Vault Setup
     runs-on: ubuntu-latest
@@ -163,8 +169,16 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Get Vault instance
-        id: instance
+      - name: Get Vault IP from SSM
+        id: vault_ip
+        run: |
+          IP=$(aws ssm get-parameter \
+            --name "/${{ vars.TF_PROJECT }}/${{ env.VAULT_ENV }}/vault-private-ip" \
+            --query Parameter.Value \
+            --output text)
+          echo "vault_ip=${IP}" >> $GITHUB_OUTPUT
+
+      - name: Setup Vault via SSM
         run: |
           INSTANCE_ID=$(aws ec2 describe-instances \
             --filters \
@@ -174,25 +188,30 @@ jobs:
               "Name=instance-state-name,Values=running" \
             --query "Reservations[0].Instances[0].InstanceId" \
             --output text)
-          echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
 
-      - name: Run setup via SSM
-        run: |
           SETUP_CMD=$(cat << 'SSMEOF'
           export VAULT_PROJECT=${{ vars.TF_PROJECT }}
           export VAULT_ENV=${{ env.VAULT_ENV }}
-          export VAULT_CONTAINER=prod-vault-1
+          export VAULT_CONTAINER=vault
           export VAULT_ADDR=https://127.0.0.1:8200
-          export VAULT_SKIP_VERIFY=true
+          export VAULT_CACERT=/etc/vault/tls/vault.crt
           export VAULT_DOMAIN=${{ vars.TF_PROJECT }}.internal
           export AWS_REGION=${{ env.AWS_REGION }}
-          cd /opt/vault/scripts
-          ./setup-approles.sh
+          export VAULT_DB_ENGINE=postgresql
+          export VAULT_DB_HOST=${{ vars.POSTGRESQL_PRIVATE_IP }}
+          export VAULT_DB_PORT=5432
+          export VAULT_DB_ROOT_USER=postgres
+          cd /opt/vault
+          ENV=${{ env.VAULT_ENV }} ./scripts/setup-engines.sh
+          ENV=${{ env.VAULT_ENV }} ./scripts/setup-auth.sh
+          ENV=${{ env.VAULT_ENV }} ./scripts/setup-secrets.sh
+          ENV=${{ env.VAULT_ENV }} ./scripts/setup-pki.sh
+          ENV=${{ env.VAULT_ENV }} ./scripts/setup-database.sh
           SSMEOF
           )
 
           CMD_ID=$(aws ssm send-command \
-            --instance-ids "${{ steps.instance.outputs.instance_id }}" \
+            --instance-ids "${INSTANCE_ID}" \
             --document-name "AWS-RunShellScript" \
             --parameters "commands=[\"${SETUP_CMD}\"]" \
             --query Command.CommandId \
@@ -200,18 +219,18 @@ jobs:
 
           aws ssm wait command-executed \
             --command-id "${CMD_ID}" \
-            --instance-id "${{ steps.instance.outputs.instance_id }}"
+            --instance-id "${INSTANCE_ID}"
 
           RESULT=$(aws ssm get-command-invocation \
             --command-id "${CMD_ID}" \
-            --instance-id "${{ steps.instance.outputs.instance_id }}" \
+            --instance-id "${INSTANCE_ID}" \
             --query StatusDetails --output text)
           echo "Setup result: ${RESULT}"
           [ "${RESULT}" = "Success" ] || exit 1
 
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   # 4. Validate
-  # -------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
   validate:
     name: Validate
     runs-on: ubuntu-latest
@@ -228,8 +247,16 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Get Vault instance
-        id: instance
+      - name: Get Vault IP from SSM
+        id: vault_ip
+        run: |
+          IP=$(aws ssm get-parameter \
+            --name "/${{ vars.TF_PROJECT }}/${{ env.VAULT_ENV }}/vault-private-ip" \
+            --query Parameter.Value \
+            --output text)
+          echo "vault_ip=${IP}" >> $GITHUB_OUTPUT
+
+      - name: Run validation via SSM
         run: |
           INSTANCE_ID=$(aws ec2 describe-instances \
             --filters \
@@ -239,24 +266,21 @@ jobs:
               "Name=instance-state-name,Values=running" \
             --query "Reservations[0].Instances[0].InstanceId" \
             --output text)
-          echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
 
-      - name: Run validation via SSM
-        run: |
           CMD_ID=$(aws ssm send-command \
-            --instance-ids "${{ steps.instance.outputs.instance_id }}" \
+            --instance-ids "${INSTANCE_ID}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd /opt/vault/scripts && ./validate.sh\"]" \
+            --parameters "commands=[\"cd /opt/vault && ENV=${{ env.VAULT_ENV }} ./scripts/validate.sh && ENV=${{ env.VAULT_ENV }} ./scripts/validate-approles.sh\"]" \
             --query Command.CommandId \
             --output text)
 
           aws ssm wait command-executed \
             --command-id "${CMD_ID}" \
-            --instance-id "${{ steps.instance.outputs.instance_id }}"
+            --instance-id "${INSTANCE_ID}"
 
           RESULT=$(aws ssm get-command-invocation \
             --command-id "${CMD_ID}" \
-            --instance-id "${{ steps.instance.outputs.instance_id }}" \
+            --instance-id "${INSTANCE_ID}" \
             --query StatusDetails --output text)
           echo "Validate result: ${RESULT}"
           [ "${RESULT}" = "Success" ] || exit 1

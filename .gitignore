@@ -487,34 +487,25 @@ FodyWeavers.xsd
 context/structure.txt
 0.Project_info
 
-# Vault — runtime data
+# Vault — never commit
 data/
 logs/
 secrets/
-data/snapshots/
 *.seal
 *.token
-*.snap
 
-# GPG encrypted secrets
-data/secrets/*.gpg
+
+### VisualStudio Patch ###
+# Additional files built by Visual Studio
+
+# End of https://www.toptal.com/developers/gitignore/api/visualstudio,visualstudiocode,windows,macos,linux,dotenv
+# Environment configs — never commit
 
 # Environment configs
 .env.*
 !.env.example
 
-# Vault certs (generated)
-vault-deploy/local-config/certs/*.key
-vault-deploy/local-config/certs/*.csr
-vault-deploy/local-config/certs/*.srl
-vault-deploy/local-config/certs/*.pem
-
-# Local HCL overrides
-/config/vault.local.hcl/*
-!/config/vault.local.hcl/.gitkeep
-!/config/vault.local.hcl/*.example
-
-# Terraform
+# Terraform — never commit real values
 terraform.tfvars
 *.tfvars
 !*.tfvars.example

@@ -1,8 +1,13 @@
+# =============================================================================
+# Vault Secret Rotation
+# Triggers: schedule (weekly) or manual
+# =============================================================================
+
 name: Rotate Secrets
 
 on:
   schedule:
-    - cron: "0 2 * * 0"
+    - cron: "0 2 * * 0"  # Every Sunday at 2am UTC
   workflow_dispatch:
     inputs:
       environment:
@@ -49,13 +54,13 @@ jobs:
             --output text)
           echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
 
-      - name: Rotate AppRole secret IDs via SSM
-        id: ssm_rotate
+      - name: Rotate secrets via SSM
+        id: ssm_secrets
         run: |
           CMD_ID=$(aws ssm send-command \
             --instance-ids "${{ steps.instance.outputs.instance_id }}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd /opt/vault/scripts && ./setup-approles.sh\"]" \
+            --parameters "commands=[\"cd /opt/vault && ENV=${{ env.VAULT_ENV }} ./scripts/setup-secrets.sh\"]" \
             --query Command.CommandId --output text)
 
           aws ssm wait command-executed \
@@ -66,7 +71,27 @@ jobs:
             --command-id "${CMD_ID}" \
             --instance-id "${{ steps.instance.outputs.instance_id }}" \
             --query StatusDetails --output text)
-          echo "Rotation result: ${RESULT}"
+          echo "Secrets rotation result: ${RESULT}"
+          [ "${RESULT}" = "Success" ] || exit 1
+
+      - name: Rotate operator token
+        id: ssm_token
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "${{ steps.instance.outputs.instance_id }}" \
+            --document-name "AWS-RunShellScript" \
+            --parameters "commands=[\"cd /opt/vault && ENV=${{ env.VAULT_ENV }} ./scripts/rotate-token.sh\"]" \
+            --query Command.CommandId --output text)
+
+          aws ssm wait command-executed \
+            --command-id "${CMD_ID}" \
+            --instance-id "${{ steps.instance.outputs.instance_id }}"
+
+          RESULT=$(aws ssm get-command-invocation \
+            --command-id "${CMD_ID}" \
+            --instance-id "${{ steps.instance.outputs.instance_id }}" \
+            --query StatusDetails --output text)
+          echo "Token rotation result: ${RESULT}"
           [ "${RESULT}" = "Success" ] || exit 1
 
       - name: Validate after rotation
@@ -75,7 +100,7 @@ jobs:
           CMD_ID=$(aws ssm send-command \
             --instance-ids "${{ steps.instance.outputs.instance_id }}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd /opt/vault/scripts && ./validate.sh\"]" \
+            --parameters "commands=[\"cd /opt/vault && ENV=${{ env.VAULT_ENV }} ./scripts/validate.sh\"]" \
             --query Command.CommandId --output text)
 
           aws ssm wait command-executed \

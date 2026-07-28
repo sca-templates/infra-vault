@@ -1,3 +1,8 @@
+# =============================================================================
+# Vault Raft Snapshot
+# Triggers: every 6 hours, or manual
+# =============================================================================
+
 name: Snapshot
 
 on:
@@ -22,9 +27,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -32,7 +34,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Get Vault instance
+      - name: Get Vault instance ID
         id: instance
         run: |
           INSTANCE_ID=$(aws ec2 describe-instances \
@@ -51,7 +53,7 @@ jobs:
           CMD_ID=$(aws ssm send-command \
             --instance-ids "${{ steps.instance.outputs.instance_id }}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd /opt/vault/scripts && ./snapshot.sh\"]" \
+            --parameters "commands=[\"cd /opt/vault && ENV=${{ env.VAULT_ENV }} ./scripts/snapshot.sh\"]" \
             --query Command.CommandId \
             --output text)
           echo "command_id=${CMD_ID}" >> $GITHUB_OUTPUT

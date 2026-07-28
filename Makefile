@@ -16,22 +16,31 @@ export VAULT_ADDR VAULT_SKIP_VERIFY
 help:
 	@echo 'Vault Cluster — Makefile'
 	@echo ''
-	@echo '  make certs     Generate TLS certificates (openssl)'
-	@echo '  make up        Start the 3-node Vault cluster'
-	@echo '  make down      Stop the cluster'
-	@echo '  make init      Initialize Vault + save keys encrypted with GPG'
-	@echo '  make unseal    Unseal all 3 nodes'
-	@echo '  make dev       certs + up + init + unseal (all-in-one)'
-	@echo '  make validate  Health check the cluster'
-	@echo '  make approles  Configure AppRole roles for services'
-	@echo '  make snapshot  Take a Raft snapshot'
-	@echo '  make logs      Tail logs from all nodes'
-	@echo '  make shell     Open a shell in vault-1'
-	@echo '  make clean     down + remove data/ and logs/'
+	@echo '  make certs         Generate TLS certificates (openssl)'
+	@echo '  make up            Start the 3-node Vault cluster'
+	@echo '  make down          Stop the cluster'
+	@echo '  make init          Initialize Vault + save keys encrypted with GPG'
+	@echo '  make unseal        Unseal all 3 nodes'
+	@echo '  make dev           certs + up + init + unseal (all-in-one)'
+	@echo '  make validate      Health check the cluster'
+	@echo '  make approles      Configure AppRole roles for services'
+	@echo '  make add-service   Register a new service in Vault via AppRole'
+	@echo '  make write-secrets Populate secrets for a service in KV'
+	@echo '  make snapshot      Take a Raft snapshot'
+	@echo '  make logs          Tail logs from all nodes'
+	@echo '  make shell         Open a shell in vault-1'
+	@echo '  make clean         down + remove data/ and logs/'
 	@echo ''
 	@echo 'Variables:'
 	@echo '  GPG_RECIPIENT=you@example.com  (for encrypting secrets)'
 	@echo '  UNSEAL_THRESHOLD=3             (default: 3 of 5)'
+	@echo ''
+	@echo 'Service variables (add-service / write-secrets):'
+	@echo '  NAME=redis          Service name'
+	@echo '  POLICIES=kv-reader  Comma-separated policy list'
+	@echo '  CREATE_POLICY=1     Create a service-specific policy'
+	@echo '  FORCE=1             Overwrite existing role/secrets'
+	@echo '  SECRETS="k=v k=v"   Key=value pairs for write-secrets'
 
 .PHONY: certs
 certs:
@@ -87,6 +96,18 @@ validate:
 approles:
 	@echo '=== Configuring AppRole ==='
 	scripts/setup-approles.sh
+
+.PHONY: add-service
+add-service:
+	@echo '=== Adding service ==='
+	scripts/add-service.sh "$(NAME)" "$(POLICIES)" \
+		$(if $(CREATE_POLICY),--create-policy,) \
+		$(if $(FORCE),--force,)
+
+.PHONY: write-secrets
+write-secrets:
+	@echo '=== Writing secrets ==='
+	scripts/write-secrets.sh "$(NAME)" $(SECRETS)
 
 .PHONY: snapshot
 snapshot:

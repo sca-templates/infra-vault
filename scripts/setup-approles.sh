@@ -30,11 +30,31 @@ vault() {
   $VAULT_CLI "$@"
 }
 
+wait_for_leader() {
+  echo "=== Waiting for active cluster leader ==="
+  for i in $(seq 1 30); do
+    local leader
+    leader=$(vault read -field=leader_address sys/leader 2>/dev/null) || leader=""
+    if [ -n "$leader" ]; then
+      echo "  Cluster leader found: $leader"
+      return 0
+    fi
+    echo "  Waiting for cluster leader (attempt $i/30)..."
+    sleep 2
+  done
+  echo "ERROR: No cluster leader elected after 60s"
+  return 1
+}
+
+wait_for_leader
+
 echo "=== Enabling AppRole auth method ==="
-if vault auth list 2>/dev/null | grep -q 'approle/'; then
+if vault auth list -format=json 2>/dev/null | grep -q '"approle/"'; then
   echo "AppRole already enabled."
 else
-  vault auth enable approle
+  vault auth enable approle 2>/dev/null || {
+    echo "AppRole may already be enabled (ignoring)."
+  }
 fi
 
 echo ""

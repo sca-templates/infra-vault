@@ -28,7 +28,7 @@ services:
     container_name: prod-vault-1
     hostname: prod-vault-1
     ports:
-      - "8201:8200"
+      - "127.0.0.1:8201:8200"
     environment:
       VAULT_ADDR: https://prod-vault-1:8200
       NODE_IDX:   "1"
@@ -42,7 +42,7 @@ services:
     container_name: prod-vault-2
     hostname: prod-vault-2
     ports:
-      - "8202:8200"
+      - "127.0.0.1:8202:8200"
     environment:
       VAULT_ADDR: https://prod-vault-2:8200
       NODE_IDX:   "2"
@@ -56,7 +56,7 @@ services:
     container_name: prod-vault-3
     hostname: prod-vault-3
     ports:
-      - "8203:8200"
+      - "127.0.0.1:8203:8200"
     environment:
       VAULT_ADDR: https://prod-vault-3:8200
       NODE_IDX:   "3"

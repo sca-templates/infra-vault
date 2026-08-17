@@ -1,237 +1,144 @@
-# Vault Cluster — 3-Nodo Raft + AppRole
+# vault — 3-node HashiCorp Vault cluster + AppRole
 
-Cluster autónomo de HashiCorp Vault con 3 nodos Raft, TLS auto-firmado,
-autenticación AppRole para servicios, y single-command `make dev`.
+Local 3-node HashiCorp Vault **Raft** cluster with **AppRole** authentication
+for services, self-signed TLS and a single-command `make dev`. The cluster is
+the secrets source for the `aws/` monorepo: sibling services
+(`postgres-app`, `redis`, `kafka`, `consul`, `grafana`, `prometheus`) register
+their own AppRole and read their secrets from KV. All nodes publish on the
+host **loopback only** — nothing is exposed on the LAN.
 
-## Quick Start
+| Node    | Container    | Published port  | Role |
+| ------- | ------------ | --------------- | ---- |
+| vault-1 | `prod-vault-1` | `127.0.0.1:8201` | Raft (leader elected automatically) |
+| vault-2 | `prod-vault-2` | `127.0.0.1:8202` | Raft |
+| vault-3 | `prod-vault-3` | `127.0.0.1:8203` | Raft |
+
+## Quick Start (local)
 
 ```bash
+# 1. First time only: copy the environment template
 cp .env.example .env
-# Opcional: cifrar unseal keys con GPG
-#   GPG_RECIPIENT=tu@email.com make dev
+
+# 2. All-in-one: certs + up + init + unseal + approles
 make dev
+
+# 3. Verify health + Raft peers
 make validate
 ```
 
-## Architecture
-
-```
-┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
-│  prod-vault-1    │   │  prod-vault-2    │   │  prod-vault-3    │
-│  :8200 → :8201   │   │  :8200 → :8202   │   │  :8200 → :8203   │
-│  Raft leader     │──▶│  Raft voter      │──▶│  Raft voter      │
-└────────┬─────────┘   └────────┬─────────┘   └────────┬─────────┘
-         │                      │                      │
-         └────────────────── mTLS ─────────────────────┘
-                            │
-                    ┌───────┴────────┐
-                    │  AppRole Auth  │
-                    │  ┌──────────┐  │
-                    │  │ Services │  │
-                    │  │ Redis    │  │
-                    │  │ Kafka    │  │
-                    │  │ API      │  │
-                    │  │ Postgres │  │
-                    │  └──────────┘  │
-                    └────────────────┘
-```
-
-- **3 nodos Raft**: almacenamiento integrado, autodiscovery vía `retry_join`
-- **TLS**: CA auto-firmada, mTLS entre nodos, HTTPS para clientes
-- **AppRole**: autenticación service-to-service con `role_id` + `secret_id`
-- **KV v2**: secretos organizados por `secret/<servicio>/<env>`
-- **Shamir seal**: 5 keys, threshold 3 (dev); awskms (prod)
-
-## Makefile Reference
-
-| Target | Description | Requires |
-|---|---|---|
-| `make dev` | All-in-one: certs → up → init → unseal → approles | — |
-| `make certs` | Generate CA + TLS server certificate | openssl |
-| `make up` | Build Docker images + start 3 containers | Docker |
-| `make down` | Stop cluster | — |
-| `make init` | Initialize Vault (keys + root token) | Cluster up |
-| `make unseal` | Apply unseal keys to all 3 nodes | Initialized |
-| `make validate` | Health check per node + Raft peers | Unsealed |
-| `make approles` | Enable AppRole + create base roles/policies | Unsealed, token |
-| `make add-service` | Register a new service in Vault via AppRole | approles done |
-| `make write-secrets` | Populate secrets for a service in KV | approles done |
-| `make snapshot` | Take Raft snapshot to `data/snapshots/` | Unsealed |
-| `make logs` | Tail logs from all 3 containers | Up |
-| `make shell` | Open shell in prod-vault-1 | Up |
-| `make clean` | Stop cluster + remove `data/` and `logs/` | — |
-
-### Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `GPG_RECIPIENT` | *(empty)* | GPG key ID/email to encrypt unseal keys |
-| `UNSEAL_THRESHOLD` | `3` | Keys needed to unseal (of `UNSEAL_TOTAL`) |
-| `UNSEAL_TOTAL` | `5` | Total unseal keys generated |
-| `VAULT_ENV` | `dev` | Environment namespace for secrets |
-| `FORCE` | `0` | Overwrite certs/roles without confirmation |
-| `CREATE_POLICY` | `0` | Create service-specific policy in `add-service` |
-| `VAULT_TOKEN_TTL` | `1h` | Token TTL for AppRole roles |
-| `VAULT_TOKEN_MAX_TTL` | `24h` | Max token TTL for AppRole roles |
-
-## Managing Services
-
-### Register a new service
+Optional: encrypt the unseal keys with GPG on init:
 
 ```bash
-# Solo con policies existentes
-make add-service NAME=redis POLICIES=kv-reader
-
-# Con política propia (crea policy + acceso a secret/data/<name>/*)
-make add-service NAME=redis POLICIES=kv-reader CREATE_POLICY=1
-
-# Sobrescribir si ya existe
-make add-service NAME=redis POLICIES=kv-reader FORCE=1
+GPG_RECIPIENT=you@example.com make dev
 ```
 
-Esto crea:
-- `data/secrets/approle-<name>-roleid.txt`
-- `data/secrets/approle-<name>-secretid.txt`
+On subsequent starts `make up && make unseal` is enough (or re-run `make dev`,
+it is idempotent).
 
-### Store secrets for a service
+## Commands
+
+| Command                                    | Description                                                                 |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| `make dev`                                 | One-shot local bootstrap: `certs` + `up` + `init` + `unseal` + `approles`    |
+| `make certs`                               | Generate the self-signed CA + server certs (openssl)                         |
+| `make up` / `make down`                    | Start / stop the 3-node cluster (waits for health on 8201–8203)              |
+| `make init` / `make unseal`                | Initialize Vault (Shamir 5/3) / unseal all 3 nodes                           |
+| `make validate`                            | Health check per node + Raft peers (`sys/storage/raft/configuration`)        |
+| `make approles`                            | Base AppRole setup (`admin` + per-service roles + policies)                 |
+| `make add-service NAME=…`                  | Register a service AppRole (role_id + secret_id)                             |
+| `make write-secrets NAME=… SECRETS="…"`    | Write KV v2 secrets to `secret/<name>/<env>`                                 |
+| `make snapshot`                            | Take a Raft snapshot into `data/snapshots/` (30-day retention)               |
+| `make logs` / `make shell`                 | Follow all node logs / open a shell in `prod-vault-1`                        |
+| `make clean`                               | `down -v` + remove `data/` and `logs/` (destructive)                         |
+
+Key variables: `VAULT_ADDR` (default `https://127.0.0.1:8201`),
+`VAULT_ENV` (default `dev`), `GPG_RECIPIENT`, `UNSEAL_THRESHOLD`/`UNSEAL_TOTAL`
+(3 of 5). `VAULT_ADDR` and `VAULT_ENV` are read by sibling services and the
+root orchestrator (`aws/scripts/bootstrap-secrets.sh`) — keep them aligned in
+`.env`.
+
+## Secrets model
+
+- KV v2 mounted at `secret/`; data lives at `secret/data/<service>/<env>`
+  (default `secret/<service>/dev`).
+- Each service authenticates with an **AppRole** (`role_id` + `secret_id`) and
+  receives a short-lived token (TTL `1h`, max `24h`).
+- Per-service secrets are owned by each sibling repo and written by its own
+  `scripts/vault-secrets.sh` (idempotent): `secret/postgres-app/dev`,
+  `secret/redis/dev`, `secret/kafka/dev`, `secret/consul/dev`,
+  `secret/grafana/dev`. `aws/scripts/bootstrap-secrets.sh` bootstraps
+  postgres-app and redis. Prometheus registers a **read-only** AppRole
+  (`--read-policy` over `postgres-app/*,redis/*`) and stores no secrets.
+- `secret/api-template/dev` is **legacy** — kept for migration only.
+- Unseal keys, root token and AppRole credentials live in `data/secrets/`
+  (gitignored, `chmod 600`); sibling `.secrets/` copies are gitignored too.
+
+## Registering a service
 
 ```bash
-# Clave=valor directo
-make write-secrets NAME=redis SECRETS="password=abc123 port=6379"
+# Minimal read access to explicit paths only (preferred)
+bash scripts/add-service.sh <name> "" --read-policy "secret/data/<name>/*"
 
-# Desde archivo .env
-make write-secrets NAME=postgresql SECRETS="--file /tmp/postgres.env"
-
-# Entorno específico
-VAULT_ENV=prod make write-secrets NAME=api SECRETS="key=val"
+# Or through the Makefile (creates a <name> policy + KV access)
+make add-service NAME=<name> POLICIES=<name>,kv-writer CREATE_POLICY=1 FORCE=1
 ```
 
-Se escriben en `secret/<name>/<VAULT_ENV>`.
-
-### How a service authenticates at startup
-
-El servicio necesita dos credenciales:
-
-- **`ROLE_ID`** — público, puede ir en `.env` o config
-- **`SECRET_ID`** — secreto, entregar vía Docker secret, SSM Parameter Store, o archivo montado
-
-En el startup del servicio:
+This writes `data/secrets/approle-<name>-roleid.txt` and
+`approle-<name>-secretid.txt`. Store service secrets with:
 
 ```bash
-# 1. Login → recibe token temporal
-VAULT_TOKEN=$(curl -sk \
-  -X POST \
-  -d "{\"role_id\":\"$ROLE_ID\",\"secret_id\":\"$SECRET_ID\"}" \
-  "$VAULT_ADDR/v1/auth/approle/login" | jq -r '.auth.client_token')
-
-# 2. Leer secretos
-PASSWORD=$(curl -sk \
-  -H "X-Vault-Token: $VAULT_TOKEN" \
-  "$VAULT_ADDR/v1/secret/data/redis/$ENV" | jq -r '.data.data.password')
+make write-secrets NAME=<name> SECRETS="password=abc port=6379"
+# or from a file
+make write-secrets NAME=<name> SECRETS="--file /tmp/<name>.env"
 ```
 
-El token expira (default 1h). El servicio debe renovarlo antes del expiry.
+## How a service authenticates at startup
 
-### Base roles (created by `make dev`)
-
-| Role | Policies | Use |
-|---|---|---|
-| `api-template` | `kv-reader`, `pki-client` | API — lee secretos + solicita certs TLS |
-| `admin` | `kv-writer`, `pki-client`, `transit-encrypt` | Admin — escribe secretos, encripta, solicita certs |
-
-### Base policies
-
-| Policy | Capabilities |
-|---|---|
-| `kv-reader` | `read, list` en `secret/data/*` y `secret/metadata/*` |
-| `kv-writer` | `create, read, update, delete, list` en `secret/data/*` |
-| `pki-client` | `create, read, update` en `pki/issue/*`; `read` en `pki/cert/*` |
-| `transit-encrypt` | `create, update` en `transit/encrypt/*` y `transit/decrypt/*` |
-
-### Secret ID rotation
-
-```bash
-# Generar nuevo secret_id (el anterior sigue válido)
-vault write -f auth/approle/role/<name>/secret-id
-
-# O forzar rotación completa:
-make add-service NAME=<name> POLICIES=<policies> FORCE=1
-```
+1. Login: `POST /v1/auth/approle/login` with `role_id` + `secret_id` → token.
+2. Read secrets: `GET /v1/secret/data/<service>/<env>` (KV v2 → `.data.data`).
+3. Renew the token before it expires (`vault token renew-self`).
 
 ## Security
 
-### Sealing
+- Nodes start **sealed** (encrypted at rest). **Shamir** seal: 5 unseal keys,
+  threshold 3 (dev); `awskms` in production.
+- TLS: self-signed CA + server cert in `vault-deploy/local-config/certs/`;
+  mTLS between Raft nodes. Clients use `VAULT_SKIP_VERIFY=true` (dev).
+- Credentials never live in the repo: `data/`, `logs/`, `.secrets/` and the
+  generated keys are gitignored.
 
-- Vault arranca **sealed**: todos los datos cifrados en reposo
-- **Shamir seal** (dev): 5 unseal keys, threshold 3
-- **awskms seal** (prod): usa AWS KMS, sin keys manuales
-- Unseal keys + root token se guardan en `data/secrets/`
-- Si `GPG_RECIPIENT` está definida, se cifran con GPG automáticamente
+## Troubleshooting
 
-### AppRole
+| Symptom                                  | Probable cause                    | Fix                                      |
+| ---------------------------------------- | --------------------------------- | ---------------------------------------- |
+| `SSL connect error` / certs missing      | Certs not generated               | `make certs` (or `make dev`)             |
+| `AppRole login failed`                   | Vault is sealed                   | `make unseal`                            |
+| `Root token not found`                   | Fresh clone, not yet initialized  | `make dev` / `make init`                 |
+| `Role already exists`                    | Service already registered        | `FORCE=1 make add-service …`             |
+| Sibling can't read its secret            | Token changed after a re-init     | Re-run the sibling's `make vault-secrets`|
+| Raft cluster slow to form (~10s)         | Nodes joining on first boot       | Normal — wait and re-check               |
+| `make validate` reports a node sealed    | Partial unseal                    | `make unseal`                            |
 
-- `role_id` identifica el rol (público)
-- `secret_id` es la contraseña (secreto)
-- Token TTL: 1h default, max 24h
-- Revocación inmediata: `vault delete auth/approle/role/<name>`
+## Structure
 
-### TLS
-
-- CA auto-firmada genera certificados para Vault
-- mTLS entre nodos Raft
-- `VAULT_SKIP_VERIFY=true` en desarrollo
-- En producción, reemplazar con CA propia o ACM PCA
-
-## File Structure
-
-```
-├── .env.example                 # Documentación de variables
-├── Makefile                     # Orquestador
-├── scripts/
-│   ├── generate-certs.sh        # CA + TLS certs via openssl
-│   ├── init-unseal.sh           # Init + unseal secuencial
-│   ├── validate.sh              # Health check + Raft peers
-│   ├── setup-approles.sh        # AppRole base setup
-│   ├── add-service.sh           # Registrar nuevo servicio
-│   ├── write-secrets.sh         # Poblar secretos en KV
-│   └── snapshot.sh              # Raft snapshot
-├── vault-deploy/
-│   ├── vault.Dockerfile         # Vault 1.21 + config + certs
-│   ├── vault.compose.yml        # 3-node compose con volúmenes
-│   ├── vault.env                # Env vars del contenedor
-│   ├── hcl/
-│   │   ├── vault-1.hcl          # Config nodo 1 (Raft, TLS)
-│   │   ├── vault-2.hcl
-│   │   └── vault-3.hcl
-│   └── local-config/certs/      # Certs generados (gitignored)
-├── data/
-│   ├── secrets/                 # Credenciales runtime (gitignored)
-│   └── snapshots/               # Raft snapshots (gitignored)
-├── config/vault.local.hcl/      # Overrides locales (root-owned)
-└── .github/workflows/           # CI/CD: deploy, validate, rotate, snapshot
+```text
+├── Makefile                     # orchestrator (make dev = one-shot local)
+├── .env.example                 # non-secret vars and ports
+├── scripts/                     # certs, init/unseal, validate, approles, add-service, write-secrets, snapshot
+├── vault-deploy/                # compose, Dockerfile, hcl configs, certs
+│   ├── vault.compose.yml        # 3 nodes on 127.0.0.1:8201–8203 (loopback only)
+│   ├── hcl/vault-{1,2,3}.hcl    # Raft + TLS per node
+│   └── local-config/certs/      # self-signed TLS (gitignored)
+├── shared-deploy/cluster-env.yml# shared vault-network
+├── docs/                        # architecture
+└── .claude/skills/ + .opencode/ # agent skills and commands
 ```
 
 ## Production (EC2)
 
-Diferencias clave respecto a local dev:
-
-1. **Seal**: `VAULT_SEAL_TYPE=awskms` + `KMS_KEY_ID`
-2. **TLS**: reemplazar certs auto-firmados con CA propia o ACM PCA
-3. **Addresses**: `api_addr` y `cluster_addr` apuntan a IPs privadas EC2 o ALB
-4. **Sin Docker**: Vault binario corre directo en EC2
-5. **HA**: mismo Raft, `retry_join` con IPs privadas EC2
-6. **Secrets delivery**: AppRole `role_id`/`secret_id` vía SSM Parameter Store o Vault Agent
-
-Los scripts funcionan en EC2 sin Docker — si `vault` CLI no está instalado,
-hacen fallback a `docker exec` (solo en local).
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| `curl: (35) SSL connect error` | Certs no generados | `make certs` |
-| Vault init tarda ~10s | Raft formando cluster | Normal, esperar |
-| `AppRole login failed` | Vault sealed | `make unseal` |
-| `Role already exists` | Servicio ya registrado | `FORCE=1 make add-service` |
-| `permission denied` en `.env` | Permisos incorrectos | `chmod 600 .env` |
-| Script usa `docker exec` sin Docker | `vault` CLI no instalado | `apt install vault` o ignorar |
+The local stack mirrors the production reference driven by the existing
+workflows (`.github/workflows/deploy|rotate|snapshot.yml`): Terraform +
+Ansible provision EC2, Vault scripts run via SSM. Key differences:
+`awskms` seal, real CA/ACME PCA TLS, private EC2/ALB addresses, no Docker
+(binary runs on EC2), and AppRole `role_id`/`secret_id` delivered via SSM
+Parameter Store or Vault Agent.

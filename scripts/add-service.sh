@@ -21,6 +21,10 @@ Arguments:
 Options:
   --create-policy  Create a policy named after the service with access to
                    secret/data/<service>/*
+  --read-policy    Comma-separated secret paths (e.g.
+                   "secret/data/redis/*,secret/data/postgres-app/*") that the
+                   service must be able to READ; creates a <service>-read
+                   policy granting read+list on those paths and attaches it.
   --force          Overwrite existing role without confirmation
 
 Examples:
@@ -35,16 +39,29 @@ EOF
 SERVICE_NAME="${1:-}"
 POLICIES="${2:-}"
 CREATE_POLICY=false
+READ_POLICY=""
 FORCE=false
 
-for arg in "$@"; do
-  case "$arg" in
+# Consume remaining args after service-name + policies.
+shift 2 2>/dev/null || true
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --create-policy) CREATE_POLICY=true ;;
+    --read-policy)
+      shift
+      [ "$#" -ge 1 ] || { echo "ERROR: --read-policy requires a value"; usage; }
+      READ_POLICY="$1"
+      ;;
     --force) FORCE=true ;;
+    *) echo "ERROR: Unknown option: $1"; usage ;;
   esac
+  shift
 done
 
-if [ -z "$SERVICE_NAME" ] || [ -z "$POLICIES" ]; then
+if [ -z "$SERVICE_NAME" ]; then
+  usage
+fi
+if [ -z "$POLICIES" ] && [ -z "$READ_POLICY" ] && [ "$CREATE_POLICY" != true ]; then
   usage
 fi
 
@@ -101,6 +118,26 @@ POLICY
   fi
 fi
 
+# Create a read-only policy covering the given secret paths, if requested
+if [ -n "$READ_POLICY" ]; then
+  POLICY_NAME="${SERVICE_NAME}-read"
+  {
+    echo "path \"sys/metrics\" { capabilities = [\"read\"] }"
+    echo "path \"sys/health\" { capabilities = [\"read\"] }"
+    echo ""
+    IFS=',' read -ra PATHS <<< "$READ_POLICY"
+    for p in "${PATHS[@]}"; do
+      echo "path \"${p}\" { capabilities = [\"read\", \"list\"] }"
+    done
+  } > "$SECRETS_DIR/policy-${SERVICE_NAME}-read.hcl"
+  vault policy write "$POLICY_NAME" - < "$SECRETS_DIR/policy-${SERVICE_NAME}-read.hcl"
+  rm -f "$SECRETS_DIR/policy-${SERVICE_NAME}-read.hcl"
+
+  if ! echo ",$POLICIES," | grep -q ",${POLICY_NAME},"; then
+    POLICIES="${POLICY_NAME},${POLICIES}"
+  fi
+fi
+
 # Check if role already exists
 if vault read "auth/approle/role/${SERVICE_NAME}" > /dev/null 2>&1; then
   if [ "$FORCE" != true ]; then
@@ -113,6 +150,10 @@ fi
 
 TOKEN_TTL="${VAULT_TOKEN_TTL:-1h}"
 TOKEN_MAX_TTL="${VAULT_TOKEN_MAX_TTL:-24h}"
+
+# Normalize the policy list: strip empty entries + trailing commas so Vault
+# never receives a token_policies value like "redis-read,".
+POLICIES="$(echo "$POLICIES" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | paste -sd, -)"
 
 echo "Creating AppRole role: $SERVICE_NAME"
 vault write "auth/approle/role/${SERVICE_NAME}" \

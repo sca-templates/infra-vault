@@ -1,0 +1,182 @@
+{
+  // =========================
+  // FONT
+  // =========================
+  "editor.fontFamily": "Fira Code",
+  "editor.fontLigatures": true,
+  "editor.fontSize": 14,
+
+  // =========================
+  // EDITOR
+  // =========================
+  "editor.tabSize": 2,
+  "editor.insertSpaces": true,
+  "editor.wordWrap": "off",
+  "editor.minimap.enabled": false,
+  "editor.renderWhitespace": "boundary",
+  "breadcrumbs.enabled": true,
+  "problems.showCurrentInStatus": true,
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "files.autoSave": "onFocusChange",
+  "workbench.iconTheme": "material-icon-theme",
+
+  // =========================
+  // MARKDOWN
+  // =========================
+  "[markdown]": {
+    "editor.defaultFormatter": "yzhang.markdown-all-in-one",
+    "editor.formatOnSave": true,
+    "editor.formatOnPaste": true,
+    "editor.wordWrap": "on",
+    "files.trimTrailingWhitespace": false,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.markdownlint": "explicit"
+    }
+  },
+  "markdown.extension.tableFormatter.enabled": true,
+  "markdown.extension.orderedList.marker": "one",
+  "markdown.extension.preview.autoShowPreviewToSide": false,
+
+  // =========================
+  // YAML
+  // =========================
+  "[yaml]": {
+    "editor.defaultFormatter": "redhat.vscode-yaml",
+    "editor.tabSize": 2,
+    "editor.formatOnSave": true
+  },
+  "yaml.format.enable": true,
+  "yaml.validate": true,
+  "yaml.schemas": {
+    "https://raw.githubusercontent.com/compose-spec/compose-spec/master/schema.json": "vault-deploy/vault.compose.yml"
+  },
+
+  // =========================
+  // HCL / JSON / JSONC / SHELL
+  // =========================
+  "files.associations": {
+    "*.hcl": "hcl"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[shellscript]": {
+    "editor.tabSize": 2
+  },
+
+  // =========================
+  // SPELL CHECKER
+  // =========================
+  "cSpell.language": "en",
+  "cSpell.enabled": true,
+  "cSpell.words": [
+    "sca",
+    "HashiCorp",
+    "Vault",
+    "vault-1",
+    "vault-2",
+    "vault-3",
+    "prod-vault",
+    "prod-vault-1",
+    "prod-vault-2",
+    "prod-vault-3",
+    "vault-network",
+    "vault-deploy",
+    "vault.local.hcl",
+    "Raft",
+    "raft",
+    "retry_join",
+    "api_addr",
+    "cluster_addr",
+    "tls_cert_file",
+    "tls_key_file",
+    "tls_client_ca_file",
+    "Unseal",
+    "unseal",
+    "Shamir",
+    "awskms",
+    "KMS",
+    "AppRole",
+    "approles",
+    "roleid",
+    "secretid",
+    "kv-reader",
+    "kv-writer",
+    "pki-client",
+    "transit-encrypt",
+    "add-service",
+    "write-secrets",
+    "setup-approles",
+    "generate-certs",
+    "init-unseal",
+    "bootstrap-secrets",
+    "snapshots",
+    "GPG_RECIPIENT",
+    "VAULT_ADDR",
+    "VAULT_ENV",
+    "VAULT_SKIP_VERIFY",
+    "VAULT_TOKEN",
+    "mTLS",
+    "Postgres",
+    "postgres-app",
+    "Redis",
+    "Kafka",
+    "Consul",
+    "Grafana",
+    "Prometheus",
+    "NestJS",
+    "MinIO",
+    "Debezium",
+    "schemastore",
+    "shellcheck",
+    "markdownlint",
+    "compose"
+  ],
+
+  // =========================
+  // EXPLORER / SEARCH
+  // =========================
+  "files.exclude": {
+    ".codegraph": true,
+    ".secrets": true,
+    "data": true,
+    "logs": true,
+    "secrets": true
+  },
+  "search.exclude": {
+    ".secrets": true,
+    "data": true,
+    "logs": true
+  },
+  "files.watcherExclude": {
+    ".secrets": true,
+    ".git": true,
+    "data": true,
+    "logs": true
+  },
+  "material-icon-theme.folders.associations": {
+    "scripts": "tools",
+    "data": "database",
+    "logs": "logs",
+    "vault-deploy": "config",
+    "hcl": "config",
+    "handbook": "docs",
+    "opencode": "opencode",
+    "claude": "claude",
+    "skills": "skills"
+  },
+
+  // =========================
+  // GIT / EXPLORER
+  // =========================
+  "git.autofetch": true,
+  "git.confirmSync": false,
+  "git.enableSmartCommit": true,
+  "explorer.confirmDelete": false,
+  "explorer.confirmDragAndDrop": false
+}

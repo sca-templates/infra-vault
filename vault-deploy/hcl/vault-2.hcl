@@ -6,6 +6,11 @@ api_addr     = "https://prod-vault-2:8200"
 cluster_addr = "https://prod-vault-2:8201"
 cluster_name = "prod-vault"
 
+# --- Telemetry ---
+telemetry {
+  prometheus_retention_time = "24h"
+}
+
 # --- Plugin configuration ---
 plugin_directory = "/vault/plugins/"
 plugin_tmpdir    = "/vault/plugins/tmp"

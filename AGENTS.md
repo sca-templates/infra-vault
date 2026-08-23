@@ -1,28 +1,27 @@
 # Vault — Service Guide
 
-HashiCorp Vault secrets for the local `aws/` monorepo. Follow the sibling
-patterns exactly (`kafka/`, `consul/`, `prometheus/`, `grafana/`) — this repo
+HashiCorp Vault secrets. Follow the sibling patterns exactly (`kafka/`, `consul/`, `prometheus/`, `grafana/`) — this repo
 is a copy-paste evolution of them.
 
 ## Ecosystem documentation (sca-docs)
 
 The ecosystem docs live in the
-[sca-docs](https://github.com/sca-node-template/sca-docs) repository — the
+[sca-docs](https://github.com/sca-templates/sca-docs) repository — the
 single source of truth for ecosystem topology and conventions. Consult it
 before writing or editing anything about topology, ports, networks, or
 conventions. Principle: **one fact, one place** — depth lives in this repo,
 topology/maps in the vault, pointers in READMEs.
 
-- [04-infrastructure/INDEX.md](https://github.com/sca-node-template/sca-docs/blob/main/04-infrastructure/INDEX.md) — infrastructure catalog
-- [00-ecosystem/conventions.md](https://github.com/sca-node-template/sca-docs/blob/main/00-ecosystem/conventions.md) — naming, links, catalogs
-- [00-ecosystem/HOME.md](https://github.com/sca-node-template/sca-docs/blob/main/00-ecosystem/HOME.md) — vault entry point
-- [README.md](https://github.com/sca-node-template/sca-docs/blob/main/README.md) — ecosystem vision + repository map
-- [03-connections-map/connection-map.md](https://github.com/sca-node-template/sca-docs/blob/main/03-connections-map/connection-map.md) — ecosystem graph
-- [99-glossary/INDEX.md](https://github.com/sca-node-template/sca-docs/blob/main/99-glossary/INDEX.md) — ubiquitous language
-- [CONTRIBUTING.md](https://github.com/sca-node-template/sca-docs/blob/main/CONTRIBUTING.md) — vault conventions and definition of done
+- [04-infrastructure/INDEX.md](https://github.com/sca-templates/sca-docs/blob/main/04-infrastructure/INDEX.md) — infrastructure catalog
+- [00-ecosystem/conventions.md](https://github.com/sca-templates/sca-docs/blob/main/00-ecosystem/conventions.md) — naming, links, catalogs
+- [00-ecosystem/HOME.md](https://github.com/sca-templates/sca-docs/blob/main/00-ecosystem/HOME.md) — vault entry point
+- [README.md](https://github.com/sca-templates/sca-docs/blob/main/README.md) — ecosystem vision + repository map
+- [03-connections-map/connection-map.md](https://github.com/sca-templates/sca-docs/blob/main/03-connections-map/connection-map.md) — ecosystem graph
+- [99-glossary/INDEX.md](https://github.com/sca-templates/sca-docs/blob/main/99-glossary/INDEX.md) — ubiquitous language
+- [CONTRIBUTING.md](https://github.com/sca-templates/sca-docs/blob/main/CONTRIBUTING.md) — vault conventions and definition of done
 
 Fetch them via the web, the GitHub API/MCP, or the raw URLs
-(`https://raw.githubusercontent.com/sca-node-template/sca-docs/main/<path>`).
+(`https://raw.githubusercontent.com/sca-templates/sca-docs/main/<path>`).
 Do not rely on a local checkout of `sca-docs`.
 
 Keep the vault in sync: if a change materially alters this component (ports,
@@ -32,14 +31,13 @@ a PR in `sca-docs` — or flag it in this repo's PR.
 ## Project
 
 3-node HashiCorp Vault **Raft** cluster (`hashicorp/vault:1.21`) with AppRole
-service-to-service auth and KV v2 secrets for the local `aws/` monorepo.
+service-to-service auth and KV v2 secrets.
 All nodes publish on the loopback only (`127.0.0.1:8201`–`8203`); TLS is
 self-signed (`vault-deploy/local-config/certs/`). Vault is the secrets source
 for the sibling services (`postgres-app`, `redis`, `kafka`, `consul`,
 `grafana`, `prometheus`). Production reference (same stack): the
-`terraform-template` / `ansible-template` repos driven by this repo's
 `deploy/validate/rotate/snapshot` workflows. Full spec: the canonical note in
-the sca-docs vault ([infrastructure catalog](https://github.com/sca-node-template/sca-docs/blob/main/04-infrastructure/INDEX.md)).
+the sca-docs vault ([infrastructure catalog](https://github.com/sca-templates/sca-docs/blob/main/04-infrastructure/INDEX.md)).
 
 ## Layout
 
@@ -57,7 +55,8 @@ the sca-docs vault ([infrastructure catalog](https://github.com/sca-node-templat
 - `data/` + `logs/` — runtime state (gitignored); `data/secrets/` holds the
   root token, unseal keys and per-service AppRole credentials.
 - `.github/` — CI: `deploy.yml`, `validate.yml`, `rotate.yml`, `snapshot.yml`
-  (**keep as-is**), PR template, CONTRIBUTING, dependabot.
+  (cloud triggers commented out until an AWS environment exists), PR template,
+  CONTRIBUTING, dependabot.
 - `.mcp.json` + `.claude/` — Claude Code + codegraph MCP wiring.
 - `.claude/skills/` — shared AI skills (`vault-lifecycle`, `vault-secrets`,
   `add-service-approles`); registered for opencode via `opencode.jsonc`
@@ -106,8 +105,9 @@ the sca-docs vault ([infrastructure catalog](https://github.com/sca-node-templat
 - After Vault re-init (`make clean`), the root token changes: every sibling
   that mounts it (e.g. prometheus `vault-token`) must re-run its own
   `vault-secrets`/`make up` flow.
-- Content in English; changes land through a PR. The existing workflows
-  (deploy/rotate/snapshot/validate) stay untouched.
+- Content in English; changes land through a PR. The cloud triggers in the
+  existing workflows (deploy/rotate/snapshot) stay commented out until an AWS
+  environment exists — re-enable `push`/`schedule` only with real credentials.
 
 ## CodeGraph
 

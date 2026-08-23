@@ -6,8 +6,9 @@
 name: Snapshot
 
 on:
-  schedule:
-    - cron: "0 */6 * * *"
+  # Cloud snapshot uploads disabled until an AWS environment exists.
+  # schedule:
+  #   - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       environment:

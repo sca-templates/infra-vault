@@ -7,8 +7,9 @@
 name: Deploy Vault
 
 on:
-  push:
-    branches: [main]
+  # Cloud deploy disabled until an AWS environment exists (no credentials yet).
+  # push:
+  #   branches: [main]
   workflow_dispatch:
     inputs:
       environment:

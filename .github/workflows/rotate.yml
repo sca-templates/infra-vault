@@ -6,8 +6,9 @@
 name: Rotate Secrets
 
 on:
-  schedule:
-    - cron: "0 2 * * 0"  # Every Sunday at 2am UTC
+  # Cloud rotation disabled until an AWS environment exists.
+  # schedule:
+  #   - cron: "0 2 * * 0"  # Every Sunday at 2am UTC
   workflow_dispatch:
     inputs:
       environment:

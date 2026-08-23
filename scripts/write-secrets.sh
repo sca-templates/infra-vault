@@ -35,6 +35,7 @@ fi
 
 # Source .env for defaults (VAULT_ENV, VAULT_ADDR)
 if [ -f "$PROJECT_DIR/.env" ]; then
+  # shellcheck disable=SC1091
   source "$PROJECT_DIR/.env"
 fi
 

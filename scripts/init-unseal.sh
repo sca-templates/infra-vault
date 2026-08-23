@@ -38,7 +38,7 @@ api() {
 wait_for_node() {
   local addr="$1"
   echo "Waiting for $addr ..."
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if curl -sSk "$addr/v1/sys/health" > /dev/null 2>&1; then
       echo "  ready."
       return 0

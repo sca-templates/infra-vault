@@ -60,9 +60,9 @@ done
 
 echo ""
 echo "--- Raft Peers ---"
-VAULT_ADDR="${NODE_ADDRS[0]}" \
-  curl -sSk --header "X-Vault-Token: $VAULT_TOKEN" \
-  "$VAULT_ADDR/v1/sys/storage/raft/configuration" 2>/dev/null \
+VAULT_ADDR="${NODE_ADDRS[0]}"
+curl -sSk --header "X-Vault-Token: $VAULT_TOKEN" \
+  "${VAULT_ADDR}/v1/sys/storage/raft/configuration" 2>/dev/null \
   | python3 -c "
 import sys, json
 try:

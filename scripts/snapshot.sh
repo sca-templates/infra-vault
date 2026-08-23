@@ -9,7 +9,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 SNAPSHOT_FILE="$SNAPSHOT_DIR/raft-snapshot-${TIMESTAMP}.snap"
 CONTAINER=${VAULT_CONTAINER:-prod-vault-1}
 VAULT_ADDR=${VAULT_ADDR:-https://prod-vault-1:8200}
-VAULT_SKIP_VERIFY=true
+export VAULT_SKIP_VERIFY=true
 
 if [ -f "$PROJECT_DIR/data/secrets/root-token.txt" ]; then
   VAULT_TOKEN=$(cat "$PROJECT_DIR/data/secrets/root-token.txt")
